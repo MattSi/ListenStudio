@@ -60,8 +60,8 @@ EN = {
         "⏸ Next sentence in {left:.1f} s (Space = cancel)",
     "⏸ 已暂停，按空格继续":
         "⏸ Paused - press Space to continue",
-    "① 写好英文（或粘贴）  ② ▶ 朗读，听标准读法  ③ ● 录下自己读一遍  ④ ✓ 检查发音 / ↔ 逐句对比":
-        "1. Write (or paste) English   2. ▶ Read aloud to hear it   3. ● Record yourself reading it   4. ✓ Check / ↔ Compare",
+    "① 写好英文 / 法文（或粘贴）  ② ▶ 朗读，听标准读法  ③ ● 录下自己读一遍  ④ ✓ 检查发音 / ↔ 逐句对比":
+        "1. Write (or paste) English / French   2. ▶ Read aloud to hear it   3. ● Record yourself reading it   4. ✓ Check / ↔ Compare",
     "■ 停止":
         "■ Stop",
     "■ 停止录音":
@@ -138,8 +138,8 @@ EN = {
         "×",
     "先「● 录我的朗读」，把上面的文字读一遍，再逐句对比":
         "First click \"● Record me\" and read the text above, then compare",
-    "先在上面写一段英文":
-        "Write some English above first",
+    "先在上面写一段要朗读的文字":
+        "Write some text above first",
     "先拖入或录一段音频，再送去精听。":
         "Drop in or record some audio first, then send it to Listening.",
     "全部 {n} 句对比完了：可以「↻ 重听这句」，或「⏮ 上一句」往回听":
@@ -150,8 +150,8 @@ EN = {
         "Close",
     "关闭##button":
         "Close",
-    "写好英文后点「▶ 朗读」":
-        "Write some English, then click \"▶ Read aloud\"",
+    "写好文字后点「▶ 朗读」":
+        "Write some text, then click \"▶ Read aloud\"",
     "出错了":
         "Something went wrong",
     "出错了：{err}（详情见日志 {log}）":
@@ -410,6 +410,18 @@ EN = {
         "British · female · Sonia",
     "英国 · 男 · Ryan":
         "British · male · Ryan",
+    "法语 · 加拿大 · 女 · Sylvie":
+        "French CA · female · Sylvie",
+    "法语 · 加拿大 · 男 · Antoine":
+        "French CA · male · Antoine",
+    "法语 · 法国 · 女 · Denise":
+        "French FR · female · Denise",
+    "法语 · 法国 · 男 · Henri":
+        "French FR · male · Henri",
+    "检查发音":
+        "Check pronunciation",
+    "现在的识别模型 {model} 只能听懂英文。\n要检查法语发音，请在「⚙ 设置」里把识别模型换成 turbo 或 large-v3。":
+        "The current recognition model {model} only understands English.\nTo check French pronunciation, switch the model to turbo or large-v3 in \"⚙ Settings\".",
     "要从 GitHub 下载 Kokoro 离线语音模型吗？\n大约 {mb} MB，只需下载一次，存在：\n{folder}\n\n下载后，没网时也能朗读。":
         "Download the Kokoro offline voice model from GitHub?\nAbout {mb} MB, downloaded only once, stored in:\n{folder}\n\nAfter that, reading aloud works without internet.",
     "要显示字幕需要先安装 Whisper：在终端运行 {cmd}":

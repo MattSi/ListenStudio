@@ -1,4 +1,4 @@
-"""The 朗读 (Read aloud) tab: hear your own English answer read aloud, then record yourself reading it and compare pronunciation.
+"""The 朗读 (Read aloud) tab: hear your own English (or French) answer read aloud, then record yourself reading it and compare pronunciation.
 
 How to use:
   1. Write or paste English into the text box (the draft is saved automatically and is still there next time).
@@ -36,9 +36,10 @@ from i18n import tr
 
 REC_LIMIT = 600   # "录我的朗读" (record my reading) is limited to 10 minutes
 MY_REC_DIR = os.path.join(app_paths.RECORDINGS_DIR, "reader")
-GUIDE = tr("① 写好英文（或粘贴）  ② ▶ 朗读，听标准读法  ③ ● 录下自己读一遍  ④ ✓ 检查发音 / ↔ 逐句对比")
+GUIDE = tr("① 写好英文 / 法文（或粘贴）  ② ▶ 朗读，听标准读法  ③ ● 录下自己读一遍  ④ ✓ 检查发音 / ↔ 逐句对比")
 
-_WORD = re.compile(r"[A-Za-z0-9]+(?:['’][A-Za-z]+)*")
+# A word: letters (accents included, e.g. French é / ç) or digits, with ' joins like don't / l'homme
+_WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
 
 
 def _norm(w):
@@ -53,8 +54,17 @@ def compare_reading(text, heard):
       ref_time:each text word's rough (start, end) seconds in the recording; None if it didn't match
       correct / total / miss / wrong / extra: counts"""
     ref = [(m.start(), m.end(), _norm(m.group())) for m in _WORD.finditer(text)]
-    hyp = []
+    # Whisper sometimes splits a word at the apostrophe (French m'appelle -> "m" + "'appelle",
+    # also English it's -> "it" + "'s"): glue such a piece back onto the word before it
+    joined = []
     for s, e, w in heard:
+        if joined and w[:1] in "'’":
+            ps, _, pw = joined[-1]
+            joined[-1] = (ps, e, pw + w)
+        else:
+            joined.append((s, e, w))
+    hyp = []
+    for s, e, w in joined:
         for m in _WORD.finditer(w):
             hyp.append((s, e, _norm(m.group()), m.group()))
     ref_state = ["miss"] * len(ref)
@@ -134,7 +144,7 @@ class Reader:
         ttk.Label(opt, text=tr("语音")).pack(side="left")
         voice = settings["tts_voice"] if settings["tts_voice"] in tts.VOICE_NAMES else tts.VOICE_IDS[0]
         self.voice_var = tk.StringVar(value=tts.VOICE_NAMES[voice])
-        vbox = ttk.Combobox(opt, textvariable=self.voice_var, state="readonly", width=18,
+        vbox = ttk.Combobox(opt, textvariable=self.voice_var, state="readonly", width=24,
                             values=[tts.VOICE_NAMES[v] for v in tts.VOICE_IDS])
         vbox.pack(side="left", padx=(6, 14))
         vbox.bind("<<ComboboxSelected>>", lambda e: (vbox.selection_clear(), self.on_option()))
@@ -262,7 +272,7 @@ class Reader:
         self.heard.tag_configure("extra", foreground="#888888", overstrike=True)
         self.heard.tag_configure("label", foreground=ui_style.MUTED)
 
-        self.status = tk.StringVar(value=tr("写好英文后点「▶ 朗读」"))
+        self.status = tk.StringVar(value=tr("写好文字后点「▶ 朗读」"))
         ttk.Label(parent, textvariable=self.status, foreground=ui_style.OK,
                   padding=(P, 6, P, P)).pack(fill="x")
 
@@ -363,7 +373,7 @@ class Reader:
             return
         text = self.get_text()
         if not text.strip():
-            self.status.set(tr("先在上面写一段英文"))
+            self.status.set(tr("先在上面写一段要朗读的文字"))
             return
         self.stop()
         if self.speech:
@@ -602,13 +612,19 @@ class Reader:
         if not text.strip():
             self.status.set(tr("文字框是空的，没法对比"))
             return
+        model = self.settings["whisper_model"]
+        lang = tts.VOICE_LANG[self.options()[0]]   # Check in the language of the chosen voice
+        if lang != "en" and model.endswith(".en"):   # .en models only understand English
+            self.cmp_pending = False
+            messagebox.showinfo(tr("检查发音"), tr("现在的识别模型 {model} 只能听懂英文。\n要检查法语发音，请在「⚙ 设置」里把识别模型换成 turbo 或 large-v3。", model=model))
+            return
         self.stop()
-        self.start_job("check", self._check_worker, self.mine, text, self.settings["whisper_model"])
+        self.start_job("check", self._check_worker, self.mine, text, model, lang)
 
-    def _check_worker(self, path, text, model):
+    def _check_worker(self, path, text, model, lang):
         self.events.put(("progress", (0, tr("用 Whisper（{model}）听你的录音……第一次会慢一些", model=model))))
         try:
-            words = intensive_listening.transcribe_words(path, model)
+            words = intensive_listening.transcribe_words(path, model, lang)
             self.events.put(("check_done", (path, text, compare_reading(text, words))))
         except Exception as e:
             self.events.put(("job_error", tr("检查没能完成：{e}", e=e)))

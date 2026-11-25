@@ -32,6 +32,7 @@ from i18n import tr
 SR = 24000   # Both engines output 24 kHz mono
 
 # (id saved in settings = Edge voice name, display name, Kokoro voice, Kokoro accent)
+# Kokoro has only one French voice (ff_siwis, female), so the French male voices also use it offline.
 VOICES = [
     ("en-CA-ClaraNeural", tr("加拿大 · 女 · Clara"), "af_heart", "en-us"),
     ("en-CA-LiamNeural", tr("加拿大 · 男 · Liam"), "am_michael", "en-us"),
@@ -40,9 +41,14 @@ VOICES = [
     ("en-US-JennyNeural", tr("美国 · 女 · Jenny"), "af_nicole", "en-us"),
     ("en-GB-SoniaNeural", tr("英国 · 女 · Sonia"), "bf_emma", "en-gb"),
     ("en-GB-RyanNeural", tr("英国 · 男 · Ryan"), "bm_george", "en-gb"),
+    ("fr-CA-SylvieNeural", tr("法语 · 加拿大 · 女 · Sylvie"), "ff_siwis", "fr-fr"),
+    ("fr-CA-AntoineNeural", tr("法语 · 加拿大 · 男 · Antoine"), "ff_siwis", "fr-fr"),
+    ("fr-FR-DeniseNeural", tr("法语 · 法国 · 女 · Denise"), "ff_siwis", "fr-fr"),
+    ("fr-FR-HenriNeural", tr("法语 · 法国 · 男 · Henri"), "ff_siwis", "fr-fr"),
 ]
 VOICE_IDS = [v[0] for v in VOICES]
 VOICE_NAMES = {v[0]: v[1] for v in VOICES}
+VOICE_LANG = {v[0]: v[0][:2] for v in VOICES}   # Language of each voice: "en" / "fr" (used by the pronunciation check)
 ENGINES = {"auto": tr("自动（在线优先）"), "edge": tr("只用在线"), "offline": tr("只用离线")}
 ENGINE_NAMES = {"edge": tr("Edge 在线语音"), "kokoro": tr("Kokoro 离线语音")}
 SPEED_RANGE = (0.5, 1.5)
@@ -72,8 +78,11 @@ class Speech:
 
 
 # ---------- Sentence splitting ----------
-_SENT_END = re.compile(r"[.!?]+[\"'”’)\]]*(?=\s|$)|\n")
-_ABBREV = {"mr", "mrs", "ms", "dr", "st", "jr", "sr", "vs", "etc", "e.g", "i.e", "no", "prof"}
+# Sentence ends: . ! ? … (French puts a space before ! and ?, and closes quotes with »)
+_SENT_END = re.compile(r"[.!?…]+(?:\s*[\"'”’»)\]])*(?=\s|$)|\n")
+# Abbreviations that don't end a sentence (English, plus French M. / Mme / Mlle)
+_ABBREV = {"mr", "mrs", "ms", "dr", "st", "jr", "sr", "vs", "etc", "e.g", "i.e", "no", "prof",
+           "m", "mme", "mlle"}
 
 
 def split_sentences(text):
@@ -90,7 +99,7 @@ def split_sentences(text):
     for m in _SENT_END.finditer(text):
         if m.group() != "\n":
             word = re.search(r"([A-Za-z.]+)\.*$", text[start:m.start()])
-            if word and word.group(1).lower().rstrip(".") in _ABBREV:
+            if m.group()[0] == "." and word and word.group(1).lower().rstrip(".") in _ABBREV:
                 continue   # Abbreviations like Mr. / e.g. don't end a sentence
             end = m.end()
         else:

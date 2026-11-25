@@ -360,16 +360,19 @@ def load_fw(name):
 exec(FW_LOADER)
 
 
-def subs_cache_path(path, model_name):
-    """Results are cached by file path + size + modified time + model, so each file is only recognized once."""
+def subs_cache_path(path, model_name, lang=None):
+    """Results are cached by file path + size + modified time + model (+ language), so each file is only recognized once."""
     st = os.stat(path)
     key = f"{os.path.abspath(path)}|{st.st_size}|{st.st_mtime_ns}|{model_name}"
+    if lang:
+        key += f"|{lang}"
     return os.path.join(CACHE_DIR, hashlib.sha1(key.encode()).hexdigest() + ".json")
 
 
-def transcribe_words(path, model_name):
-    """Return [(start s, end s, word), ...]. The first use of a model is slow (it has to load)."""
-    cache = subs_cache_path(path, model_name)
+def transcribe_words(path, model_name, lang=None):
+    """Return [(start s, end s, word), ...]. The first use of a model is slow (it has to load).
+    lang: the spoken language ("en" / "fr" ...); None = English for .en models, otherwise auto-detect."""
+    cache = subs_cache_path(path, model_name, lang)
     try:
         with open(cache, encoding="utf-8") as f:
             return [tuple(w) for w in json.load(f)]
@@ -377,11 +380,11 @@ def transcribe_words(path, model_name):
         pass
     audio16k = load_audio(path, layout="mono", rate=16000)[0][:, 0]  # Whisper wants 16 kHz mono
     try:
-        words = _transcribe_here(audio16k, model_name)
+        words = _transcribe_here(audio16k, model_name, lang)
     except ImportError:
         # The packaged .app / .exe has no Whisper (torch would add 1GB+),
         # so find a Python on the computer that has Whisper and let it do the recognition
-        words = _transcribe_external(audio16k, model_name)
+        words = _transcribe_external(audio16k, model_name, lang)
     try:
         os.makedirs(CACHE_DIR, exist_ok=True)
         with open(cache, "w", encoding="utf-8") as f:
@@ -391,15 +394,15 @@ def transcribe_words(path, model_name):
     return words
 
 
-def _transcribe_here(audio16k, model_name):
+def _transcribe_here(audio16k, model_name, lang=None):
     """Recognize with Whisper in this process (when running the script with Whisper installed).
     If the transcribe tab is using the model, wait here until it's done."""
     with MODEL_LOCK:
-        return _transcribe_here_locked(audio16k, model_name)
+        return _transcribe_here_locked(audio16k, model_name, lang)
 
 
-def _transcribe_here_locked(audio16k, model_name):
-    lang = "en" if model_name.endswith(".en") else None
+def _transcribe_here_locked(audio16k, model_name, lang=None):
+    lang = lang or ("en" if model_name.endswith(".en") else None)
     try:
         key = ("fw", model_name)
         if key not in _whisper_models:
@@ -430,7 +433,8 @@ import json, warnings
 warnings.filterwarnings("ignore")
 import numpy as np
 audio_path, name, out_path = sys.argv[1:4]
-audio, lang = np.load(audio_path), "en" if name.endswith(".en") else None
+lang = sys.argv[4] if len(sys.argv) > 4 else ("en" if name.endswith(".en") else None)
+audio = np.load(audio_path)
 try:
     segs, _ = load_fw(name).transcribe(audio, language=lang, word_timestamps=True, beam_size=1)
     words = [(w.start, w.end, w.word) for s in segs for w in s.words or []]
@@ -489,14 +493,15 @@ def find_external_python():
     return None
 
 
-def _transcribe_external(audio16k, model_name):
+def _transcribe_external(audio16k, model_name, lang=None):
     py = find_external_python()
     if not py:
         raise ImportError(tr("要显示字幕需要先安装 Whisper：在终端运行 {cmd}", cmd=INSTALL_HINT))
     with tempfile.TemporaryDirectory() as d:
         audio_path, out_path = os.path.join(d, "audio.npy"), os.path.join(d, "words.json")
         np.save(audio_path, audio16k.astype(np.float32))
-        r = subprocess.run([py, "-c", WHISPER_HELPER, audio_path, model_name, out_path],
+        args = [py, "-c", WHISPER_HELPER, audio_path, model_name, out_path] + ([lang] if lang else [])
+        r = subprocess.run(args,
                            capture_output=True, text=True, creationflags=NO_WINDOW)
         if r.returncode != 0:
             last = (r.stderr.strip().splitlines() or [tr("未知错误")])[-1]
