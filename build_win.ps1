@@ -13,8 +13,11 @@ param([string]$Python = "python")
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
-# A clean venv, so nothing extra (torch, whisper, ...) from another environment gets bundled
-& $Python -m venv .venv-build
+# A clean venv, so nothing extra (torch, whisper, ...) from another environment gets bundled.
+# --clear empties it every time: if it was made by another Python version, packages left in it
+# have binaries (.pyd) for that version and the .exe fails with "No module named '_cffi_backend'".
+& $Python -m venv --clear .venv-build
+if ($LASTEXITCODE -ne 0) { throw "venv failed" }
 $py = ".venv-build\Scripts\python.exe"
 & $py -m pip install -q --upgrade pip
 & $py -m pip install -q -r requirements.txt pyinstaller
