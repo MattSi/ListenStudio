@@ -462,6 +462,16 @@ def find_external_python():
                     reverse=True)  # Python installed from python.org (newest version first)
     cands += ["/opt/homebrew/bin/python3", "/usr/local/bin/python3",
               shutil.which("python3"), shutil.which("python")]
+    if sys.platform == "win32":
+        # The packaged .exe is not started from a conda prompt, so look in the usual install folders:
+        # python.org installs (newest first), then conda base and conda envs
+        local = os.environ.get("LOCALAPPDATA", "")
+        cands += sorted(glob.glob(os.path.join(local, "Programs", "Python", "Python3*", "python.exe")),
+                        reverse=True)
+        for root in (os.path.expanduser("~/miniconda3"), os.path.expanduser("~/anaconda3"),
+                     r"C:\ProgramData\miniconda3", r"C:\ProgramData\anaconda3"):
+            cands.append(os.path.join(root, "python.exe"))
+            cands += sorted(glob.glob(os.path.join(root, "envs", "*", "python.exe")))
     seen = set()
     for py in cands:
         # On a Mac without developer tools, /usr/bin/python3 pops up "install command line tools": skip it

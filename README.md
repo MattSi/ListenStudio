@@ -72,6 +72,16 @@ bash build_mac.sh      # outputs dist/ListenStudio.app and a zip
 
 The `.app` does not bundle Whisper (PyTorch is over 1 GB). For transcription it looks for a Python on the computer that has Whisper installed (`pip3 install faster-whisper`), or the one named in the `JINGTING_PYTHON` environment variable. In the packaged app, settings go to `~/Library/Application Support/ListenStudio/` and recordings to `~/Music/ListenStudio/`.
 
+### Windows app
+
+Build it on Windows (needs Python 3.10+ from python.org) in PowerShell:
+
+```powershell
+.\build_win.ps1        # outputs dist\ListenStudio\ListenStudio.exe and dist\ListenStudio-win-x64.zip
+```
+
+Unzip and run `ListenStudio.exe`; keep it in its folder (the `_internal` folder next to it is needed). Like the Mac app it does not bundle Whisper: it looks for a Python with Whisper installed among the python.org installs and conda environments (`~\miniconda3\envs\*`, `~\anaconda3\envs\*`), or the one named in `JINGTING_PYTHON`. Settings go to `%APPDATA%\ListenStudio\` and recordings to `~\Music\ListenStudio\`.
+
 ## Project structure
 
 | File | What it does |
