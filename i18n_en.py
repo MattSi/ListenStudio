@@ -214,6 +214,25 @@ EN = {
         "Opened: {name}",
     "已按新设置重新断句":
         "Split again with the new settings",
+    "已按标点重新断句":
+        "Split again at punctuation",
+    "按停顿":
+        "At pauses",
+    "按句号":
+        "At sentence ends (. ? !)",
+    "按句号和逗号":
+        "At sentence ends and commas",
+    "断句方式":
+        "Split sentences",
+    "按标点：用识别出的文字在句号（或逗号）处断句，不会停在半句中间；\n需要 Whisper，识别完成前先按停顿断句":
+        "Punctuation: split at the periods (or commas) of the recognized text, never in mid-sentence;\n"
+        "needs Whisper; until the text is ready, sentences are split at pauses",
+    "没能按标点断句，暂按停顿断句：{err}":
+        "Couldn't split at punctuation, split at pauses for now: {err}",
+    "，按标点断句":
+        ", split at punctuation",
+    "；正在识别文字，完成后改按标点断句":
+        "; recognizing the text, then it will split at punctuation",
     "已经是最后一句（← 返回，R 重听）":
         "This is the last sentence (← back, R replay)",
     "已转录":
@@ -444,8 +463,8 @@ EN = {
         "Reading, please wait",
     "读对 {ok} / {total} 个词（{pct:.0f}%）   漏读 {miss}   读错 {wrong}   多读 {extra}      红色 = 漏读，橙色 = 被听成了别的词":
         "{ok} / {total} words right ({pct:.0f}%)   skipped {miss}   wrong {wrong}   extra {extra}      red = skipped, orange = heard as another word",
-    "超过就在句内最长停顿处再切；0 = 不再切":
-        "Longer sentences are split again at their longest pause; 0 = don't",
+    "超过就在句内最长停顿处再切（按标点断句时只在逗号处切）；0 = 不再切":
+        "Longer sentences are split again at their longest pause (at a comma when splitting at punctuation); 0 = don't",
     "超过这么长（秒）的句子在句内最长的停顿处再切，默认 6；0 = 不再切":
         "Sentences longer than this (seconds) are split again at their longest pause; default 6; 0 = don't split",
     "跟随系统默认":

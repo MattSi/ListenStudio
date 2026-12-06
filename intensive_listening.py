@@ -72,6 +72,7 @@ DEFAULTS = {
     "min_silence": 0.35,  # How long a silence ends a sentence (seconds)
     "max_len": 6.0,       # Sentences longer than this (seconds) are split again; 0 = don't
     "pad": 0.15,          # Extra time kept before and after each sentence (seconds)
+    "split_mode": "pause",  # pause = at silences / period = at . ? ! / comma = also at , ; (see SPLIT_MODES)
     "volume": 2.0,        # Volume multiplier; above 1 a limiter stops clipping
     "speed": 1.0,         # Playback speed (changes speed without changing pitch)
     "language": "en",     # UI language: "en" / "zh" (see i18n.py; takes effect after restart)
@@ -211,12 +212,8 @@ def split_sentences(audio, sr, threshold_db=None, min_silence=0.35,
                     min_len=0.4, pad=0.15, max_len=6.0):
     """Return (list of sentences [(start, end) in samples], the threshold actually used in dB).
     threshold_db=None sets the threshold from the noise floor; max_len>0 splits overly long sentences again."""
-    mono = audio.mean(axis=1)
-    hop = int(sr * 0.01)  # 10 ms per frame
-    n = len(mono) // hop
-    frames = mono[: n * hop].reshape(n, hop)
-    rms = np.sqrt((frames ** 2).mean(axis=1)) + 1e-10
-    db = 20 * np.log10(rms / rms.max())
+    db, hop = frame_db(audio, sr)
+    n = len(db)
     if threshold_db is None:
         threshold_db = noise_threshold(db)
     voiced = db > threshold_db
@@ -249,8 +246,153 @@ def split_sentences(audio, sr, threshold_db=None, min_silence=0.35,
         s, e = max(0, s - pad_f), min(n, e + pad_f + 1)
         pieces = (split_long(db, threshold_db, s, e, int(max_len / 0.01), 150)  # Each part at least 1.5 s
                   if max_len > 0 else [(s, e)])
-        result += [(a * hop, min(len(mono), b * hop)) for a, b in pieces]
+        result += [(a * hop, min(len(audio), b * hop)) for a, b in pieces]
     return result, threshold_db
+
+
+def frame_db(audio, sr):
+    """Loudness of each 10 ms frame, in dB relative to the loudest frame. Returns (db, samples per frame)."""
+    mono = audio.mean(axis=1)
+    hop = int(sr * 0.01)
+    n = len(mono) // hop
+    frames = mono[: n * hop].reshape(n, hop)
+    rms = np.sqrt((frames ** 2).mean(axis=1)) + 1e-10
+    return 20 * np.log10(rms / rms.max()), hop
+
+
+# ---------- Splitting sentences at punctuation (uses the words Whisper recognized) ----------
+SPLIT_MODES = {"pause": tr("按停顿"), "period": tr("按句号"), "comma": tr("按句号和逗号")}
+TITLES = {"mr", "mrs", "ms", "dr", "prof", "st", "mt", "jr", "sr"}  # "Dr." never ends a sentence
+ABBREVS = {"etc", "vs", "approx", "dept", "inc", "ltd", "co", "no"}  # These end one only before a capital
+OPENERS, CLOSERS = "\"'“‘([«", "\"'”’)]»"
+
+
+def punct_kind(word, next_word):
+    """The punctuation at the end of a word: "strong" (. ? !), "weak" (, ; : — ...) or None.
+    A period after a short form ("Mr.", "a.m.", "No.") only counts when the next word starts with a capital."""
+    w = word.strip().rstrip(CLOSERS)
+    if not w:
+        return None
+    if w.endswith("...") or w[-1] in "…,;:—–" or w.endswith("--"):
+        return "weak"  # "..." in speech is usually a trailing-off in the middle of a sentence
+    if w[-1] in "?!":
+        return "strong"
+    if w[-1] != ".":
+        return None
+    core = w[:-1].lstrip(OPENERS).lower()
+    if core in TITLES:
+        return None
+    if core in ABBREVS or "." in core or (len(core) == 1 and core.isalpha()):
+        nxt = (next_word or "").strip().lstrip(OPENERS)
+        return "strong" if not nxt or nxt[0].isupper() else None
+    return "strong"
+
+
+def first_quiet_run(quiet, run):
+    """Index where the first run of `run` quiet frames starts, or None."""
+    if len(quiet) < run:
+        return None
+    hits = np.flatnonzero(np.convolve(quiet.astype(np.int16), np.ones(run, np.int16),
+                                      mode="valid") == run)
+    return int(hits[0]) if len(hits) else None
+
+
+def group_words(words, kinds, mode, max_len, min_comma=2.0, min_len=1.0, long_gap=1.0):
+    """Put the words into sentences; returns [(first word index, last word index)].
+    Cut after . ? !; in "comma" mode also after , ; : once the sentence is min_comma s long;
+    and at any gap of long_gap s between words (a long silence ends a sentence even without punctuation)."""
+    def dur(a, b):
+        return words[b][1] - words[a][0]
+
+    def gap(i):  # Silence between word i and word i + 1
+        return words[i + 1][0] - words[i][1]
+
+    groups, g = [], 0
+    for i in range(len(words)):
+        if (i == len(words) - 1 or kinds[i] == "strong" or gap(i) >= long_gap
+                or (mode == "comma" and kinds[i] == "weak" and dur(g, i) >= min_comma)):
+            groups.append((g, i))
+            g = i + 1
+
+    # Too short to be worth a stop of its own (like "Yes."): join it to the previous piece if that one
+    # ended at a comma, otherwise to the next one; never across a long silence
+    i = 0
+    while i < len(groups):
+        a, b = groups[i]
+        if dur(a, b) < min_len and len(groups) > 1:
+            prev_ok = i > 0 and gap(groups[i - 1][1]) < long_gap
+            next_ok = i + 1 < len(groups) and gap(b) < long_gap
+            if prev_ok and (kinds[groups[i - 1][1]] != "strong" or not next_ok):
+                groups[i - 1] = (groups[i - 1][0], b)
+                del groups[i]
+                continue
+            if next_ok:
+                groups[i + 1] = (a, groups[i + 1][1])
+                del groups[i]
+                continue
+        i += 1
+
+    def split_long(a, b):
+        """Longer than max_len: cut at the punctuation inside nearest the middle (both parts at least 1.5 s).
+        With no punctuation inside, only a sentence over twice max_len is cut, at the widest gap between words."""
+        if max_len <= 0 or dur(a, b) <= max_len:
+            return [(a, b)]
+        mid = (words[a][0] + words[b][1]) / 2
+        cands = [i for i in range(a, b) if dur(a, i) >= 1.5 and dur(i + 1, b) >= 1.5]
+        marked = [i for i in cands if kinds[i]]
+        if marked:
+            cut = max(marked, key=lambda i: (kinds[i] == "strong", -abs(words[i][1] - mid)))
+        elif cands and dur(a, b) > 2 * max_len:
+            cut = max(cands, key=gap)
+        else:
+            return [(a, b)]
+        return split_long(a, cut) + split_long(cut + 1, b)
+
+    return [p for a, b in groups for p in split_long(a, b)]
+
+
+def split_by_punct(audio, sr, words, thr, mode="period", pad=0.15, max_len=6.0):
+    """Split into sentences at the punctuation of the recognized words (see group_words).
+    Cuts are only made between words, at the quietest point between the two words (Whisper's word times
+    can be off by 0.1-0.2 s). Each sentence then grows to where the speech really stops, plus pad.
+    Returns (sentences [(start, end) in samples], their texts), or None if there are no words."""
+    words = [(float(a), max(float(a), float(b)), w) for a, b, w in words if w.strip()]
+    if not words:
+        return None
+    db, hop = frame_db(audio, sr)
+    n = len(db)
+    smooth = np.convolve(db, np.ones(5) / 5, mode="same")
+    kinds = [punct_kind(w, words[i + 1][2] if i + 1 < len(words) else None)
+             for i, (_, _, w) in enumerate(words)]
+    groups = group_words(words, kinds, mode, max_len)
+
+    def frame(t):
+        return min(n, max(0, int(round(t * 100))))
+
+    # Cut point between each sentence and the next: the quietest 50 ms near the gap between the two words
+    cuts = [0]
+    for (_, b), (a, _) in zip(groups, groups[1:]):
+        e, s = words[b][1], words[a][0]
+        lo, hi = frame(min(e, s) - 0.1), frame(max(e, s) + 0.1)
+        lo, hi = max(lo, cuts[-1]), max(hi, lo + 1)
+        cuts.append(lo + int(np.argmin(smooth[lo:hi])) if hi <= n else lo)
+    cuts.append(n)
+
+    pad_f, run = int(pad * 100), 15  # 0.15 s below the threshold = the speech has stopped
+    segs, texts = [], []
+    for k, (a, b) in enumerate(groups):
+        left, right = cuts[k], cuts[k + 1]
+        fs = min(max(frame(words[a][0]), left), right)
+        fe = min(max(frame(words[b][1]), fs), right)
+        back = first_quiet_run(db[left:fs][::-1] < thr, run)  # Look back from the first word for silence
+        fs = left if back is None else fs - back
+        fwd = first_quiet_run(db[fe:right] < thr, run)  # Look on from the last word for silence
+        fe = right if fwd is None else fe + fwd
+        s, e = max(left, fs - pad_f), min(right, fe + pad_f)
+        if e > s:
+            segs.append((s * hop, min(len(audio), e * hop)))
+            texts.append("".join(words[i][2] for i in range(a, b + 1)).strip())
+    return (segs, texts) if segs else None
 
 
 # ---------- Volume ----------
@@ -706,6 +848,8 @@ class Player:
         self.words, self.words_key, self.texts = None, None, []
         self.sub_error = None
         self.sub_gen = 0
+        self.split_by = "pause"     # How the current sentences were made: "pause" / "punct"
+        self.resplit_due = False    # The words came while playing: split again when this sentence ends
         self.revealed = False  # "after" mode: whether the current sentence's subtitle has been revealed (reset when the sentence changes)
         self.hidden = False    # "always" mode: hidden for now with T
 
@@ -872,6 +1016,7 @@ class Player:
         self.name, self.thr = name, thr
         self.path = path
         self.words, self.words_key, self.texts = None, None, []
+        self.split_by, self.resplit_due = "pause", False
         self.revealed = False
         if not self.embedded:
             self.root.title(tr("精听 - {name}", name=name))
@@ -883,10 +1028,11 @@ class Player:
 
     # ---------- Subtitles ----------
     def start_subs(self):
-        """When subtitles are on, recognize in the background (read the cache if there is one); show them when done."""
+        """Recognize the words in the background (read the cache if there is one). This is done even with subtitles
+        off ("off" only hides them): splitting at punctuation needs the words, and turning subtitles on is then instant."""
         self.sub_error = None
         model = self.opts["whisper_model"]
-        if self.opts["subtitles"] == "off" or not self.path:
+        if not self.path:
             return
         if self.words_key == (self.path, model):
             return  # This file was already recognized with this model
@@ -911,7 +1057,18 @@ class Player:
         self.sub_error = err
         if words is not None:
             self.words, self.words_key = words, (path, model)
+            if self.opts["split_mode"] != "pause":
+                if self.playing or self.pending:
+                    self.resplit_due = True  # Don't cut off the sentence being played; see _poll_once
+                    self.texts = sentence_texts(words, self.segs, self.sr)
+                else:
+                    self.resplit(tr("已按标点重新断句"), keep_auto=True)
+                return
             self.texts = sentence_texts(words, self.segs, self.sr)
+        elif self.opts["split_mode"] != "pause" and self.segs:
+            self.show_file_info()
+            self.show_error(tr("没能按标点断句，暂按停顿断句：{err}", err=err))
+            return
         self.update_sub()
 
     def set_sub(self, text, color):
@@ -1019,27 +1176,51 @@ class Player:
                                pad=o["pad"], max_len=o["max_len"])
 
     def show_file_info(self):
-        how = tr("自动") if self.opts["threshold"] is None else tr("手动")
-        thr_txt = tr("，静音阈值 {thr:.0f} dB（{how}）", thr=self.thr, how=how) if self.thr is not None else ""
-        self.drop.config(text=tr("{name}\n共 {n} 句{thr}（拖入其他文件可替换）", name=self.name, n=len(self.segs), thr=thr_txt))
+        if self.split_by == "punct":
+            how_txt = tr("，按标点断句")
+        else:
+            how = tr("自动") if self.opts["threshold"] is None else tr("手动")
+            how_txt = tr("，静音阈值 {thr:.0f} dB（{how}）", thr=self.thr, how=how) if self.thr is not None else ""
+            if self.opts["split_mode"] != "pause" and self.words is None and not self.sub_error:
+                how_txt += tr("；正在识别文字，完成后改按标点断句")
+        self.drop.config(text=tr("{name}\n共 {n} 句{thr}（拖入其他文件可替换）", name=self.name, n=len(self.segs), thr=how_txt))
 
-    def resplit(self):
-        """After the settings change, split again with the new options; try to stay where you were listening."""
+    def split_now(self):
+        """Split self.audio with the current options. Returns (sentences, texts, threshold, "pause"/"punct").
+        At punctuation only when that is chosen and the words are ready; otherwise at silences."""
+        o = self.opts
+        segs, thr = self.split(self.audio, self.sr)
+        if o["split_mode"] != "pause" and self.words and segs:
+            r = split_by_punct(self.audio, self.sr, self.words, thr, o["split_mode"],
+                               pad=o["pad"], max_len=o["max_len"])
+            if r:
+                return r[0], r[1], thr, "punct"
+        texts = sentence_texts(self.words, segs, self.sr) if self.words is not None and segs else []
+        return segs, texts, thr, "pause"
+
+    def resplit(self, msg=None, keep_auto=False):
+        """Split again (settings changed, or the words for punctuation are ready); try to stay where you were listening.
+        keep_auto: if the auto-next countdown was running, start it again for the new sentence."""
         if self.audio is None:
             return
-        segs, thr = self.split(self.audio, self.sr)
+        self.resplit_due = False
+        segs, texts, thr, how = self.split_now()
         if not segs:
             messagebox.showwarning(tr("设置"), tr("用这组参数没有检测到句子，试试调低静音阈值"))
             return
+        counting = keep_auto and self.auto_job
         self.stop_all()
-        pos = self.segs[self.cur][0]
-        self.segs, self.thr = segs, thr
-        self.cur = max(i for i, (s, e) in enumerate(segs) if s <= pos or i == 0)
+        old_s, old_e = self.segs[self.cur]
+        self.segs, self.texts, self.thr, self.split_by = segs, texts, thr, how
+        self.cur = max(i for i, (s, e) in enumerate(segs) if s <= old_s or i == 0)
+        if self.played and segs[self.cur][1] > old_e + 0.5 * self.sr:
+            # The new sentence goes on past what was just heard: Space should play it from its start, not skip to the next one
+            self.played = False
         self.revealed = False
-        if self.words is not None:  # No need to recognize the subtitles again; just reassign them to the new sentences
-            self.texts = sentence_texts(self.words, segs, self.sr)
         self.show_file_info()
-        self.refresh(tr("已按新设置重新断句"))
+        self.refresh(msg or tr("已按新设置重新断句"))
+        if counting and self.played and self.schedule_auto():
+            self.refresh(self.auto_msg())
         self.preview()
 
     # ---------- Settings window ----------
@@ -1068,7 +1249,7 @@ class Player:
             ("min_silence", tr("断句静音 (秒)"), 0.1, 1.5, 0.05,
              tr("多长的静音算一句结束；调小断得更细")),
             ("max_len", tr("最长一句 (秒)"), 0, 30, 0.5,
-             tr("超过就在句内最长停顿处再切；0 = 不再切")),
+             tr("超过就在句内最长停顿处再切（按标点断句时只在逗号处切）；0 = 不再切")),
             ("pad", tr("前后留白 (秒)"), 0, 0.5, 0.05,
              tr("每句前后多播一点，防止吞音")),
         ]
@@ -1084,8 +1265,18 @@ class Player:
 
         frm = ttk.Frame(win, padding=(16, 4, 16, 4))
         frm.pack(fill="both")
+        # --- How to split ---
+        split_key_of = {v: k for k, v in SPLIT_MODES.items()}
+        split_mode = tk.StringVar(value=SPLIT_MODES.get(o["split_mode"], SPLIT_MODES["pause"]))
+        ttk.Label(frm, text=tr("断句方式")).grid(row=0, column=0, sticky="w", pady=(6, 0), padx=(0, 10))
+        ttk.Combobox(frm, textvariable=split_mode, values=list(SPLIT_MODES.values()),
+                     state="readonly", width=14).grid(row=0, column=1, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Label(frm, style="Hint.TLabel", justify="left",
+                  text=tr("按标点：用识别出的文字在句号（或逗号）处断句，不会停在半句中间；\n"
+                          "需要 Whisper，识别完成前先按停顿断句")).grid(
+            row=1, column=0, columnspan=3, sticky="w")
         spins = {}
-        r = 0
+        r = 2
         for key, label, lo, hi, step, hint in rows:
             ttk.Label(frm, text=label).grid(row=r, column=0, sticky="w", pady=(6, 0), padx=(0, 10))
             sp = ttk.Spinbox(frm, from_=lo, to=hi, increment=step, width=8,
@@ -1157,6 +1348,7 @@ class Player:
                 return None
             if auto.get():
                 s["threshold"] = None
+            s["split_mode"] = split_key_of[split_mode.get()]
             s["subtitles"] = key_of[sub_mode.get()]
             s["whisper_model"] = sub_model.get()
             for k, var in (("mic", mic), ("speaker", speaker)):
@@ -1189,6 +1381,7 @@ class Player:
             for k, v in vars_.items():
                 if DEFAULTS[k] is not None:
                     v.set(DEFAULTS[k])
+            split_mode.set(SPLIT_MODES[DEFAULTS["split_mode"]])
             sub_mode.set(label_of[DEFAULTS["subtitles"]])
             sub_model.set(DEFAULTS["whisper_model"])
             mic.set(SYSTEM_DEVICE)
@@ -1418,6 +1611,10 @@ class Player:
                 self.playing = False
                 if self.video:
                     self.video.cancel()  # The picture stays on the last frame shown
+                if self.resplit_due:  # The words came while playing: switch to the punctuation sentences now
+                    self.resplit(tr("已按标点重新断句"))
+                    if not self.played:
+                        return  # The new sentence goes on past what was heard; Space plays it from its start
                 if self.opts["subtitles"] == "after":
                     self.revealed = True  # Finished listening: reveal the subtitle (manual mode doesn't reveal by itself)
                 if self.schedule_auto():
