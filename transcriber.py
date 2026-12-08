@@ -731,8 +731,33 @@ class App:
         if line:
             self.text.tag_add("now", f"{line}.0", f"{line}.end")
             if self.player.playing:
-                self.text.see(f"{line}.0")
+                self._show_line(line)
         self._cur_line = line
+
+    def _show_line(self, line):
+        """Scroll so the whole of a (possibly wrapped) line is visible. see() would only
+        show its first row, so a long sentence at the bottom was cut off. When the line
+        isn't fully visible, put the line before it at the top: the current sentence then
+        has the previous one above it and room for the next ones below."""
+        t = self.text
+        t.update_idletasks()
+        bottom = t.winfo_height() - int(t.cget("pady")) - int(t.cget("highlightthickness"))
+
+        def fully_visible():
+            # dlineinfo gives only the visible part of a cut-off row, so measure the
+            # whole line's height (all its wrapped rows) with count ... ypixels
+            first = t.dlineinfo(f"{line}.0")
+            if not first or first[1] < 0:
+                return False
+            height = t.count(f"{line}.0", f"{line + 1}.0", "ypixels")
+            height = height[0] if isinstance(height, tuple) else (height or 0)
+            return first[1] + height <= bottom
+
+        if fully_visible():
+            return
+        t.yview(f"{max(line - 1, 1)}.0")
+        if not fully_visible():          # window too short for both lines: current one on top
+            t.yview(f"{line}.0")
 
     # ---------- timestamps ----------
     @staticmethod
