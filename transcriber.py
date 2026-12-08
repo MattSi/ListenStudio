@@ -23,6 +23,7 @@ import tempfile
 import threading
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 import types
 import wave
 from tkinter import filedialog, messagebox, ttk
@@ -44,6 +45,7 @@ NO_WINDOW = intensive_listening.NO_WINDOW   # hide the helper Python's console o
 REC_DIR = app_paths.RECORDINGS_DIR
 REC_LENGTHS = (60, 90)   # seconds
 REC_CUSTOM_MINUTES = (0.5, 60.0)   # range for 「自定」, in minutes
+TEXT_SIZES = (9, 36)   # range of the transcript font size
 
 
 # Run by an external Python that has Whisper (when this one doesn't, e.g. the packaged .app):
@@ -443,6 +445,10 @@ class App:
         ui_style.apply(root)
         P = ui_style.PAD
         BW = 11   # Width of the left-most button in each row, so the three rows line up
+        # Transcript fonts: changing these Font objects resizes the text at once
+        size = self.settings["text_size"]
+        self.text_font = tkfont.Font(root, family=ui_style.TEXT_FONT, size=size)
+        self.ts_font = tkfont.Font(root, family=ui_style.TEXT_FONT, size=max(size - 2, TEXT_SIZES[0]))
 
         # --- top bar ---
         top = self.top = ttk.Frame(parent, padding=(P, P, P, P))
@@ -452,6 +458,11 @@ class App:
         self.ts_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(top, text=tr("显示时间戳"), variable=self.ts_var,
                         command=self.render).pack(side="left", padx=12)
+        # Text size: A- / A+ (also Ctrl + mouse wheel, Ctrl + = / Ctrl + - in the text)
+        ttk.Button(top, text="A−", width=2, style="Small.TButton", takefocus=False,
+                   command=lambda: self.change_text_size(-1)).pack(side="left")
+        ttk.Button(top, text="A+", width=2, style="Small.TButton", takefocus=False,
+                   command=lambda: self.change_text_size(1)).pack(side="left", padx=(0, 12))
         # The recognition model is chosen only in ⚙ 设置 (shared with the subtitles); here we just show which one is in use
         self.model_label = ttk.Label(top, style="Hint.TLabel")
         self.model_label.pack(side="left")
@@ -537,7 +548,7 @@ class App:
         # --- output text ---
         frame = ttk.Frame(parent, padding=(P, P, P, 4))
         frame.pack(fill="both", expand=True)
-        self.text = tk.Text(frame, wrap="word", font=(ui_style.TEXT_FONT, 12), undo=True,
+        self.text = tk.Text(frame, wrap="word", font=self.text_font, undo=True,
                             relief="flat", padx=8, pady=6, spacing1=2, spacing3=2,
                             highlightthickness=1, highlightbackground=ui_style.DROP_BORDER,
                             highlightcolor=ui_style.ACCENT)
@@ -546,13 +557,17 @@ class App:
         self.text.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         self.text.tag_configure("ts", foreground=ui_style.ACCENT, underline=True,
-                                font=(ui_style.TEXT_FONT, 10))
+                                font=self.ts_font)
         self.text.tag_configure("now", background="#fff3b0")
         # click a timestamp (or double-click any line) to play from there
         self.text.tag_bind("ts", "<Button-1>", self._on_text_click)
         self.text.tag_bind("ts", "<Enter>", lambda e: self.text.config(cursor="hand2"))
         self.text.tag_bind("ts", "<Leave>", lambda e: self.text.config(cursor="xterm"))
         self.text.bind("<Double-Button-1>", self._on_text_click)
+        self.text.bind("<Control-MouseWheel>",
+                       lambda e: self.change_text_size(1 if e.delta > 0 else -1) or "break")
+        for keys, step in (("<Control-equal>", 1), ("<Control-plus>", 1), ("<Control-minus>", -1)):
+            self.text.bind(keys, lambda e, step=step: self.change_text_size(step) or "break")
 
         # --- status bar ---
         self.status = tk.StringVar(value=tr("拖入或录一段音频开始"))
@@ -860,6 +875,15 @@ class App:
             elif t is not None:              # `from tqdm import tqdm` style
                 mod.tqdm = bar
         self._patched = True
+
+    def change_text_size(self, step):
+        """Make the transcript text bigger or smaller by step points and remember the size."""
+        size = min(max(self.text_font.cget("size") + step, TEXT_SIZES[0]), TEXT_SIZES[1])
+        self.text_font.configure(size=size)
+        self.ts_font.configure(size=max(size - 2, TEXT_SIZES[0]))
+        if size != self.settings["text_size"]:
+            self.settings["text_size"] = size
+            intensive_listening.save_settings(self.settings)
 
     # ---------- work ----------
     def _worker(self, path, model_name):

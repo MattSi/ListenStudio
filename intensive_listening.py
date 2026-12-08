@@ -84,6 +84,7 @@ DEFAULTS = {
     "auto_delay": 3.0,    # Seconds to wait before playing the next sentence automatically
     "rec_length": "60",   # Recording length on the transcribe tab: "60" / "90" seconds, or "custom"
     "rec_custom_min": 5.0,  # Minutes for "自定" (custom)
+    "text_size": 14,      # Font size of the transcript on the transcribe tab
     "tts_voice": "en-CA-ClaraNeural",  # 朗读 (Read aloud) tab: voice (see tts.VOICES)
     "tts_speed": 1.0,     # Speech rate multiplier
     "tts_pause": 0.6,     # Pause between sentences (seconds)

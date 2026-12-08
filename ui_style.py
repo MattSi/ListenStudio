@@ -31,6 +31,7 @@ def apply(root):
     st.configure(".", font=(FONT, 10))
     st.configure("TButton", padding=(10, 4))
     st.configure("Big.TButton", font=(FONT, 11), padding=(12, 5))
+    st.configure("Small.TButton", padding=(2, 4))   # narrow icon-like buttons (A- / A+)
     st.configure("Hint.TLabel", foreground=MUTED, font=(FONT, 9))
     st.configure("TNotebook.Tab", font=(FONT, 11), padding=(16, 5))
     return st
