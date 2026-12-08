@@ -36,6 +36,14 @@ def apply(root):
     return st
 
 
+def box_width(values, min_width=6):
+    """Combobox width (in characters) that shows the longest option in full.
+    A Chinese character is about two Latin characters wide, so it counts as 2."""
+    def size(s):
+        return sum(2 if ord(c) > 0x2E80 else 1 for c in s)
+    return max([min_width] + [size(str(v)) + 1 for v in values])
+
+
 def drop_zone(parent, text, height=4):
     """A drop zone in the shared style (light blue background, thin border, hand cursor)."""
     lbl = tk.Label(parent, text=text, height=height, bg=DROP_BG, fg="#333",

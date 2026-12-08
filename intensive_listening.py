@@ -872,7 +872,7 @@ class Player:
         self.sub_mode_var = tk.StringVar(value=SUB_MODES[opts["subtitles"]])
         mode_of = {v: k for k, v in SUB_MODES.items()}
         om = ttk.Combobox(bar, textvariable=self.sub_mode_var, values=list(SUB_MODES.values()),
-                          state="readonly", width=12, takefocus=False, font=(UI_FONT, 10))
+                          state="readonly", width=ui_style.box_width(SUB_MODES.values()), takefocus=False, font=(UI_FONT, 10))
 
         def on_mode(e):
             self.set_sub_mode(mode_of[self.sub_mode_var.get()])
@@ -1260,7 +1260,7 @@ class Player:
         lang_var = tk.StringVar(value=i18n.LANGUAGES.get(o["language"], i18n.LANGUAGES["en"]))
         ttk.Label(lang_frm, text=tr("语言 / Language")).pack(side="left", padx=(0, 10))
         ttk.Combobox(lang_frm, textvariable=lang_var, values=list(i18n.LANGUAGES.values()),
-                     state="readonly", width=10).pack(side="left")
+                     state="readonly", width=ui_style.box_width(i18n.LANGUAGES.values(), 10)).pack(side="left")
         ttk.Label(lang_frm, text=tr("（重启后生效）"), style="Hint.TLabel").pack(side="left", padx=8)
 
         frm = ttk.Frame(win, padding=(16, 4, 16, 4))
@@ -1270,7 +1270,7 @@ class Player:
         split_mode = tk.StringVar(value=SPLIT_MODES.get(o["split_mode"], SPLIT_MODES["pause"]))
         ttk.Label(frm, text=tr("断句方式")).grid(row=0, column=0, sticky="w", pady=(6, 0), padx=(0, 10))
         ttk.Combobox(frm, textvariable=split_mode, values=list(SPLIT_MODES.values()),
-                     state="readonly", width=14).grid(row=0, column=1, columnspan=2, sticky="w", pady=(6, 0))
+                     state="readonly", width=ui_style.box_width(SPLIT_MODES.values(), 14)).grid(row=0, column=1, columnspan=2, sticky="w", pady=(6, 0))
         ttk.Label(frm, style="Hint.TLabel", justify="left",
                   text=tr("按标点：用识别出的文字在句号（或逗号）处断句，不会停在半句中间；\n"
                           "需要 Whisper，识别完成前先按停顿断句")).grid(
@@ -1299,7 +1299,7 @@ class Player:
         sub_model = tk.StringVar(value=o["whisper_model"])
         ttk.Label(frm, text=tr("字幕")).grid(row=r + 1, column=0, sticky="w", pady=(6, 0))
         om = ttk.Combobox(frm, textvariable=sub_mode, values=list(label_of.values()),
-                          state="readonly", width=14)
+                          state="readonly", width=ui_style.box_width(label_of.values(), 14))
         om.grid(row=r + 1, column=1, columnspan=2, sticky="w", pady=(6, 0))
         ttk.Label(frm, text=tr("识别模型")).grid(row=r + 2, column=0, sticky="w", pady=(6, 0))
         om = ttk.Combobox(frm, textvariable=sub_model, values=WHISPER_MODELS,
