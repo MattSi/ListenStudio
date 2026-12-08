@@ -109,6 +109,49 @@ class Cancelled(Exception):
     pass
 
 
+# Words ending in "." that don't end a sentence
+ABBREVIATIONS = {"mr.", "mrs.", "ms.", "dr.", "st.", "prof.", "jr.", "sr.", "vs.", "etc.",
+                 "e.g.", "i.e.", "u.s.", "u.k.", "a.m.", "p.m.", "no.", "mt.", "gen.", "sen.", "rep."}
+
+
+def ends_sentence(text):
+    """True when text ends with . ? ! (quotes and brackets after it are allowed),
+    but not when the last word is a short form such as "Mr." or "St."."""
+    t = text.rstrip().rstrip("\"')]»”’")
+    if not t or t[-1] not in ".?!…":
+        return False
+    if t[-1] == "." and t.split()[-1].lower().lstrip("\"'(“‘") in ABBREVIATIONS:
+        return False
+    return True
+
+
+def merge_sentences(segments, max_gap=2.0, max_len=30.0):
+    """Join Whisper's short, caption-sized segments into whole sentences.
+    segments: list of (start, end, text). A sentence ends at . ? !; a long pause
+    (over max_gap seconds) or a sentence over max_len seconds also starts a new line,
+    so text without punctuation doesn't grow forever."""
+    out = []
+    cur = None     # [start, end, text] being built
+    for start, end, text in segments:
+        text = text.strip()
+        if not text:
+            continue
+        if cur and (start - cur[1] > max_gap or end - cur[0] > max_len):
+            out.append(tuple(cur))
+            cur = None
+        if cur:
+            cur[1] = end
+            cur[2] += " " + text
+        else:
+            cur = [start, end, text]
+        if ends_sentence(text):
+            out.append(tuple(cur))
+            cur = None
+    if cur:
+        out.append(tuple(cur))
+    return out
+
+
 def media_duration(path):
     """Length in seconds (0.0 if unknown)."""
     with av.open(path) as c:
@@ -832,7 +875,7 @@ class App:
                 # the packaged .app has no Whisper (torch alone is 1GB+):
                 # hand the audio to a Python on this computer that has it
                 segments = self._transcribe_external(audio, model_name)
-            for seg in segments:
+            for seg in merge_sentences(segments):
                 self._events.put(("seg", seg))
             self._events.put(("done", tr("转录完成：{name}", name=os.path.basename(path))))
         except Cancelled:
