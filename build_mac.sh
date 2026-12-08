@@ -16,7 +16,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-python3 -m venv .venv-build
+# A clean venv, so nothing extra (torch, whisper, ...) from another environment gets bundled.
+# --clear empties it every time: if it was made by another Python version, packages left in it
+# have binaries (.so) for that version and pip doesn't reinstall them, so the .app fails to start.
+python3 -m venv --clear .venv-build
 source .venv-build/bin/activate
 pip install -q --upgrade pip
 pip install -q -r requirements.txt pyinstaller
